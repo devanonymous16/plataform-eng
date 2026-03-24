@@ -1,5 +1,6 @@
 pipeline {
-  agent any
+  // Roda no controller que tem o Docker socket montado
+  agent { label 'built-in' }
 
   environment {
     APP_NAME      = 'sample-api'
