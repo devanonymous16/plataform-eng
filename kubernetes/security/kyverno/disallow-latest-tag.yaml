@@ -1,0 +1,27 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Bloquear tag 'latest'
+    policies.kyverno.io/description: >
+      Imagens com tag 'latest' são imprevisíveis e violam reproducibilidade.
+      Todo deploy deve usar uma tag imutável (ex: número do build).
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-pinned-tag
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - apps
+      validate:
+        message: "Tag 'latest' não é permitida. Use uma tag imutável (ex: image:42)."
+        pattern:
+          spec:
+            containers:
+              - image: "!*:latest"

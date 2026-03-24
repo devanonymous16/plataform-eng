@@ -1,0 +1,37 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: sample-api
+  namespace: argocd
+  labels:
+    app: sample-api
+    team: platform
+  # Deleta os recursos do cluster ao deletar esta Application
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  source:
+    repoURL: https://github.com/devanonymous16/plataform-eng.git
+    targetRevision: main
+    path: kubernetes/apps/sample-api/overlays/dev
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: apps
+
+  syncPolicy:
+    # Sync automático — ArgoCD detecta mudança no manifest e deploya
+    automated:
+      prune: true       # Remove recursos não rastreados no Git
+      selfHeal: true    # Reverte mudanças manuais feitas direto no cluster
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

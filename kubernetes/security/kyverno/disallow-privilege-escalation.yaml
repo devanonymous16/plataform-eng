@@ -1,0 +1,28 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-privilege-escalation
+  annotations:
+    policies.kyverno.io/title: Bloquear Privilege Escalation
+    policies.kyverno.io/description: >
+      Containers não podem ter allowPrivilegeEscalation=true.
+      Mitigação contra exploração de vulnerabilidades de escalonamento.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: deny-privilege-escalation
+      match:
+        any:
+          - resources:
+              kinds:
+                - Pod
+              namespaces:
+                - apps
+      validate:
+        message: "allowPrivilegeEscalation deve ser false em todos os containers."
+        pattern:
+          spec:
+            containers:
+              - securityContext:
+                  allowPrivilegeEscalation: false

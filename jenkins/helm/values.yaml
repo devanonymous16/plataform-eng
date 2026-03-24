@@ -1,0 +1,77 @@
+# Jenkins Helm values — otimizado para M4 local
+# Chart: jenkins/jenkins
+
+controller:
+  # Imagem com suporte ARM64 (M4)
+  image:
+    registry: "docker.io"
+    repository: "jenkins/jenkins"
+    tag: "lts-jdk21"
+
+  # Acesso local via NodePort
+  serviceType: NodePort
+  nodePort: 32000
+
+  # Recursos adequados para ambiente local
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "512Mi"
+    limits:
+      cpu: "1500m"
+      memory: "2Gi"
+
+  # Admin — troque a senha antes de usar em qualquer ambiente não-local
+  admin:
+    username: "admin"
+    password: "platformone@2026"
+
+  # Plugins necessários para o pipeline
+  installPlugins:
+    - kubernetes:latest
+    - workflow-aggregator:latest       # Pipeline as Code
+    - git:latest
+    - docker-workflow:latest
+    - docker-plugin:latest
+    - credentials-binding:latest
+    - pipeline-stage-view:latest       # UI bonita de stages
+    - blueocean:latest                 # UI moderna
+    - configuration-as-code:latest     # JCasC
+
+  # Configura o Jenkins para usar o Kubernetes como agent
+  JCasC:
+    defaultConfig: true
+    configScripts:
+      pipeline-config: |
+        jenkins:
+          systemMessage: "PlatformOne — Jenkins CI | DevSecOps | GitOps"
+
+  # Monta o socket do Docker para os stages de build/scan
+  # Necessário para rodar Trivy, Gitleaks e Semgrep via Docker
+  extraVolumes:
+    - name: docker-sock
+      hostPath:
+        path: /var/run/docker.sock
+        type: Socket
+
+  extraVolumeMounts:
+    - name: docker-sock
+      mountPath: /var/run/docker.sock
+
+agent:
+  enabled: true
+  resources:
+    requests:
+      cpu: "200m"
+      memory: "256Mi"
+    limits:
+      cpu: "500m"
+      memory: "512Mi"
+
+persistence:
+  enabled: true
+  size: "5Gi"
+
+serviceAccount:
+  create: true
+  name: "jenkins"

@@ -1,0 +1,158 @@
+pipeline {
+  agent any
+
+  environment {
+    APP_NAME      = 'sample-api'
+    REGISTRY      = 'localhost:5001'
+    IMAGE_NAME    = "${REGISTRY}/${APP_NAME}"
+    IMAGE_TAG     = "${BUILD_NUMBER}"
+    GIT_REPO      = 'https://github.com/devanonymous16/plataform-eng.git'
+    GIT_BRANCH    = 'main'
+    KUBE_MANIFEST = 'kubernetes/apps/sample-api/base/deployment.yaml'
+  }
+
+  options {
+    timeout(time: 30, unit: 'MINUTES')
+    disableConcurrentBuilds()
+    buildDiscarder(logRotator(numToKeepStr: '10'))
+  }
+
+  stages {
+
+    // ── 1. Checkout ─────────────────────────────────────────────────────────
+    stage('Checkout') {
+      steps {
+        checkout scm
+        echo "Branch: ${GIT_BRANCH} | Build: ${IMAGE_TAG}"
+      }
+    }
+
+    // ── 2. SECURITY GATE — Gitleaks (secrets scan) ──────────────────────────
+    stage('Gitleaks — Secrets Scan') {
+      steps {
+        sh '''
+          docker run --rm \
+            -v "$(pwd)":/repo \
+            zricethezav/gitleaks:latest detect \
+              --source /repo \
+              --config /repo/security/.gitleaks.toml \
+              --redact \
+              --verbose \
+              --exit-code 1
+        '''
+      }
+      post {
+        failure { error "BLOCKED: Secrets encontrados no código. Corrija antes de continuar." }
+      }
+    }
+
+    // ── 3. SECURITY GATE — Semgrep (SAST) ───────────────────────────────────
+    stage('Semgrep — SAST') {
+      steps {
+        sh '''
+          docker run --rm \
+            -v "$(pwd)/apps/sample-api":/src \
+            semgrep/semgrep:latest semgrep scan \
+              --config=p/nodejs \
+              --config=p/owasp-top-ten \
+              --error \
+              --quiet \
+              /src
+        '''
+      }
+      post {
+        failure { error "BLOCKED: Vulnerabilidades SAST encontradas. Revise o código." }
+      }
+    }
+
+    // ── 4. Unit Tests ────────────────────────────────────────────────────────
+    stage('Unit Tests') {
+      steps {
+        sh '''
+          docker run --rm \
+            -v "$(pwd)/apps/sample-api":/app \
+            -w /app \
+            node:20-alpine \
+            sh -c "npm ci && npm test"
+        '''
+      }
+      post {
+        failure { error "BLOCKED: Testes unitários falharam." }
+      }
+    }
+
+    // ── 5. Docker Build ──────────────────────────────────────────────────────
+    stage('Docker Build') {
+      steps {
+        sh """
+          docker build \
+            --build-arg APP_VERSION=${IMAGE_TAG} \
+            -t ${IMAGE_NAME}:${IMAGE_TAG} \
+            -t ${IMAGE_NAME}:latest \
+            apps/sample-api/
+        """
+      }
+    }
+
+    // ── 6. SECURITY GATE — Trivy (container scan) ───────────────────────────
+    stage('Trivy — Container Scan') {
+      steps {
+        sh """
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v trivy-cache:/root/.cache/ \
+            aquasec/trivy:latest image \
+              --exit-code 1 \
+              --severity CRITICAL \
+              --ignore-unfixed \
+              ${IMAGE_NAME}:${IMAGE_TAG}
+        """
+      }
+      post {
+        failure { error "BLOCKED: CVEs CRITICAL encontradas na imagem. Atualize as dependências." }
+      }
+    }
+
+    // ── 7. Push para Registry local ──────────────────────────────────────────
+    stage('Push — Local Registry') {
+      steps {
+        sh "docker push ${IMAGE_NAME}:${IMAGE_TAG}"
+        sh "docker push ${IMAGE_NAME}:latest"
+        echo "Imagem ${IMAGE_NAME}:${IMAGE_TAG} enviada ao registry local."
+      }
+    }
+
+    // ── 8. GitOps — atualiza manifesto e deixa ArgoCD sincronizar ────────────
+    stage('GitOps — Update Manifest') {
+      steps {
+        sh """
+          sed -i 's|image: .*${APP_NAME}:.*|image: ${IMAGE_NAME}:${IMAGE_TAG}|g' ${KUBE_MANIFEST}
+
+          git config user.email "jenkins@platform.local"
+          git config user.name "Jenkins CI"
+          git add ${KUBE_MANIFEST}
+          git commit -m "ci(gitops): update ${APP_NAME} to build #${IMAGE_TAG} [skip ci]"
+          git push origin ${GIT_BRANCH}
+        """
+        echo "Manifesto atualizado — ArgoCD irá sincronizar automaticamente."
+      }
+    }
+
+  }
+
+  post {
+    success {
+      echo """
+      ✅ Pipeline concluído com sucesso!
+         Imagem : ${IMAGE_NAME}:${IMAGE_TAG}
+         GitOps : ArgoCD vai sincronizar o deploy automaticamente.
+      """
+    }
+    failure {
+      echo "❌ Pipeline falhou. Verifique o security gate que bloqueou o build."
+    }
+    always {
+      sh "docker rmi ${IMAGE_NAME}:${IMAGE_TAG} || true"
+    }
+  }
+}
