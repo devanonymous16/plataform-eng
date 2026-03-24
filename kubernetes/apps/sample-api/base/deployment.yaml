@@ -27,7 +27,7 @@ spec:
         - name: sample-api
           # Essa tag é atualizada automaticamente pelo Jenkins (GitOps)
           image: localhost:5001/sample-api:1
-          imagePullPolicy: Always
+          imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
           env:
